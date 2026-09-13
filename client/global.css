@@ -1,0 +1,51 @@
+@import url("https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Manrope:wght@600;700;800&display=swap");
+
+@import "tailwindcss";
+@config "../tailwind.config.ts";
+
+@layer base {
+  :root {
+    --background: 80 20% 97%;
+    --foreground: 214 40% 15%;
+    --card: 0 0% 100%;
+    --card-foreground: 214 40% 15%;
+    --popover: 0 0% 100%;
+    --popover-foreground: 214 40% 15%;
+    --primary: 214 40% 15%;
+    --primary-foreground: 80 35% 92%;
+    --secondary: 80 35% 92%;
+    --secondary-foreground: 214 40% 15%;
+    --muted: 80 14% 93%;
+    --muted-foreground: 208 15% 49%;
+    --accent: 80 35% 92%;
+    --accent-foreground: 214 40% 15%;
+    --destructive: 4 78% 67%;
+    --destructive-foreground: 0 0% 100%;
+    --border: 84 18% 89%;
+    --input: 84 18% 89%;
+    --ring: 82 33% 48%;
+    --radius: 0.75rem;
+    --sidebar-background: 214 40% 15%;
+    --sidebar-foreground: 213 25% 76%;
+    --sidebar-primary: 80 35% 92%;
+    --sidebar-primary-foreground: 214 40% 15%;
+    --sidebar-accent: 214 31% 24%;
+    --sidebar-accent-foreground: 0 0% 100%;
+    --sidebar-border: 214 31% 24%;
+    --sidebar-ring: 82 33% 48%;
+  }
+
+  * { @apply border-border; }
+
+  html { font-family: "DM Sans", sans-serif; background: #f7f8f4; }
+  body { @apply bg-background text-foreground antialiased; margin: 0; }
+  h1, h2, h3, h4, h5, h6 { font-family: "Manrope", sans-serif; }
+  button, input { font-family: inherit; }
+  :where(p, span, li, h1, h2, h3, h4, h5, h6, a, button, label, td, th) { overflow-wrap: anywhere; }
+}
+
+@layer utilities {
+  .text-balance { text-wrap: balance; }
+  .scrollbar-none::-webkit-scrollbar { display: none; }
+  .scrollbar-none { scrollbar-width: none; }
+}
