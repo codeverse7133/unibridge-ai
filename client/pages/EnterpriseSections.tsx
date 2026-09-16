@@ -6,40 +6,42 @@ import { api } from '@/lib/api';
 import { toast } from 'sonner';
 import type { JobSummary, JobType, WorkModel } from '@shared/api';
 
-const companyId = (user?: { companyId?: string }) => user?.companyId ?? '50000000-0000-0000-0000-000000000001';
+const companyId = (user?: { companyId?: string }) =>
+  user?.companyId ?? "50000000-0000-0000-0000-000000000001";
 
 export function EnterpriseJobs() {
-    const { user } = useAuth();
-    const id = companyId(user);
-    const [jobs, setJobs] = useState<JobSummary[]>([]);
+  const { user } = useAuth();
+  const id = companyId(user);
+  const [jobs, setJobs] = useState<JobSummary[]>([]);
     const [editMode, setEditMode] = useState<boolean>(false);
     const [selectedJobId, setSelectedJobId] = useState<string | null>(null);
-    useEffect(() => {
-        api.companyJobs(id)
-            .then((response) => setJobs(response.data))
-            .catch(() => toast.error('Could not load roles'));
-    }, [id]);
-    const remove = async (jobId: string) => {
-        try {
-            await api.deleteJob(jobId);
-            setJobs((current) => current.filter((job) => job.id !== jobId));
-            toast.success('Role deleted');
-        } catch {
-            toast.error('Could not delete role');
-        }
-    };
+  useEffect(() => {
+    api
+      .companyJobs(id)
+      .then((response) => setJobs(response.data))
+      .catch(() => toast.error("Could not load roles"));
+  }, [id]);
+  const remove = async (jobId: string) => {
+    try {
+      await api.deleteJob(jobId);
+      setJobs((current) => current.filter((job) => job.id !== jobId));
+      toast.success("Role deleted");
+    } catch {
+      toast.error("Could not delete role");
+    }
+  };
     const editJob = (jobId: string) => {
         setEditMode(true);
         setSelectedJobId(jobId);
     };
 
-    return (
-        <EnterpriseFrame
-            eyebrow="Hiring team / Roles & campaigns"
-            title="Give every campaign a clear next step."
-            description="Create, review, and manage the roles your hiring team takes to market."
-        >
-            <section className="rounded-[22px] border border-[#e4e9df] bg-white p-5 sm:p-6">
+  return (
+    <EnterpriseFrame
+      eyebrow="Hiring team / Roles & campaigns"
+      title="Give every campaign a clear next step."
+      description="Create, review, and manage the roles your hiring team takes to market."
+    >
+      <section className="rounded-[22px] border border-[#e4e9df] bg-white p-5 sm:p-6">
                 {editMode ? (
                     <div className="mb-5 flex items-center justify-between">
                         <div className="flex items-center justify-center gap-4">
@@ -57,41 +59,50 @@ export function EnterpriseJobs() {
                         </div>
                     </div>
                 ) : (
-                    <div className="mb-5 flex items-center justify-between">
-                        <div>
-                            <p className="text-[10px] font-bold uppercase tracking-wider text-[#9aa5a0]">Company roles</p>
-                            <h2 className="text-[18px] font-extrabold">{jobs.length} campaigns</h2>
-                        </div>
-                        <BriefcaseBusiness className="text-[#91b04e]" size={22} />
-                    </div>
+        <div className="mb-5 flex items-center justify-between">
+          <div>
+            <p className="text-[10px] font-bold uppercase tracking-wider text-[#9aa5a0]">
+              Company roles
+            </p>
+            <h2 className="text-[18px] font-extrabold">
+              {jobs.length} campaigns
+            </h2>
+          </div>
+          <BriefcaseBusiness className="text-[#91b04e]" size={22} />
+        </div>
                 )}
                 {editMode ? (
                     <EditEnterpriseJob jobId={selectedJobId ?? ''} />
                 ) : (
-                    <div className="space-y-2">
-                        {jobs.map((job) => (
-                            <div key={job.id} className="flex flex-col gap-3 rounded-2xl border border-[#edf0ea] p-4 sm:flex-row sm:items-center">
-                                <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-[#f3d6a2]">
-                                    <BriefcaseBusiness size={17} />
-                                </div>
-                                <div className="min-w-0 flex-1">
-                                    <p className="truncate text-[12px] font-bold text-[#24364a]">{job.title}</p>
-                                    <p className="mt-1 text-[10px] text-[#8c989d]">
-                                        {job.type} · {job.workModel} · {job.location}
-                                    </p>
-                                </div>
-                                <span
+        <div className="space-y-2">
+          {jobs.map((job) => (
+            <div
+              key={job.id}
+              className="flex flex-col gap-3 rounded-2xl border border-[#edf0ea] p-4 sm:flex-row sm:items-center"
+            >
+              <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-[#f3d6a2]">
+                <BriefcaseBusiness size={17} />
+              </div>
+              <div className="min-w-0 flex-1">
+                <p className="truncate text-[12px] font-bold text-[#24364a]">
+                  {job.title}
+                </p>
+                <p className="mt-1 text-[10px] text-[#8c989d]">
+                  {job.type} · {job.workModel} · {job.location}
+                </p>
+              </div>
+              <span
                                     className={`rounded-full px-2.5 py-1 text-[9px] font-extrabold ${job.status === 'PUBLISHED' ? 'bg-[#edf3de] text-[#648030]' : 'bg-[#f0edf6] text-[#796c93]'}`}
-                                >
-                                    {job.status}
-                                </span>
-                                <button
-                                    onClick={() => void remove(job.id)}
-                                    className="rounded-lg p-2 text-[#a0aaa5] hover:bg-[#f8dfd2] hover:text-[#b45d51]"
-                                    aria-label="Delete role"
-                                >
-                                    <Trash2 size={14} />
-                                </button>
+              >
+                {job.status}
+              </span>
+              <button
+                onClick={() => void remove(job.id)}
+                className="rounded-lg p-2 text-[#a0aaa5] hover:bg-[#f8dfd2] hover:text-[#b45d51]"
+                aria-label="Delete role"
+              >
+                <Trash2 size={14} />
+              </button>
                                 <button
                                     onClick={() => void editJob(job.id)}
                                     className="rounded-lg p-2 text-[#a0aaa5] hover:bg-[#f8dfd2] hover:text-[#b45d51]"
@@ -106,16 +117,20 @@ export function EnterpriseJobs() {
                                 >
                                     <Copy size={14} />
                                 </button>
-                            </div>
-                        ))}
-                        {!jobs.length && (
-                            <Empty icon={BriefcaseBusiness} title="No roles yet" body="Create a draft campaign from the enterprise overview." />
-                        )}
-                    </div>
+            </div>
+          ))}
+          {!jobs.length && (
+            <Empty
+              icon={BriefcaseBusiness}
+              title="No roles yet"
+              body="Create a draft campaign from the enterprise overview."
+            />
+          )}
+        </div>
                 )}
-            </section>
-        </EnterpriseFrame>
-    );
+      </section>
+    </EnterpriseFrame>
+  );
 }
 
 export function EditEnterpriseJob({ jobId }: { jobId: string }) {
@@ -297,245 +312,343 @@ export function EditEnterpriseJob({ jobId }: { jobId: string }) {
 }
 
 export function EnterpriseCandidates() {
-    const { user } = useAuth();
-    const id = companyId(user);
-    const [applications, setApplications] = useState<
-        Array<{ id: string; jobTitle: string; studentName?: string; universityName?: string; status: string }>
-    >([]);
-    useEffect(() => {
-        api.companyApplications(id)
-            .then((response) => setApplications(response.data))
-            .catch(() => toast.error('Could not load candidate pipeline'));
-    }, [id]);
-    const advance = async (application: (typeof applications)[number]) => {
-        const next = application.status === 'APPLIED' ? 'SCREENING' : application.status === 'SCREENING' ? 'INTERVIEW' : 'OFFER';
-        try {
-            await api.updateApplicationStatus(application.id, next);
-            setApplications((current) => current.map((item) => (item.id === application.id ? { ...item, status: next } : item)));
-            toast.success('Candidate stage updated');
-        } catch {
-            toast.error('Could not update candidate stage');
-        }
-    };
-    return (
-        <EnterpriseFrame
-            eyebrow="Hiring team / Candidate pipeline"
-            title="Move high-fit candidates forward."
-            description="Review verified applicants and keep every stage connected to the role that started it."
-        >
-            <section className="rounded-[22px] border border-[#e4e9df] bg-white p-5 sm:p-6">
-                <div className="mb-5 flex items-center justify-between">
-                    <div>
-                        <p className="text-[10px] font-bold uppercase tracking-wider text-[#9aa5a0]">Live pipeline</p>
-                        <h2 className="text-[18px] font-extrabold">{applications.length} applications</h2>
-                    </div>
-                    <UsersRound className="text-[#91b04e]" size={22} />
+  const { user } = useAuth();
+  const id = companyId(user);
+  const [applications, setApplications] = useState<
+    Array<{
+      id: string;
+      jobTitle: string;
+      studentName?: string;
+      universityName?: string;
+      status: string;
+    }>
+  >([]);
+  useEffect(() => {
+    api
+      .companyApplications(id)
+      .then((response) => setApplications(response.data))
+      .catch(() => toast.error("Could not load candidate pipeline"));
+  }, [id]);
+  const advance = async (application: (typeof applications)[number]) => {
+    const next =
+      application.status === "APPLIED"
+        ? "SCREENING"
+        : application.status === "SCREENING"
+          ? "INTERVIEW"
+          : "OFFER";
+    try {
+      await api.updateApplicationStatus(application.id, next);
+      setApplications((current) =>
+        current.map((item) =>
+          item.id === application.id ? { ...item, status: next } : item,
+        ),
+      );
+      toast.success("Candidate stage updated");
+    } catch {
+      toast.error("Could not update candidate stage");
+    }
+  };
+  return (
+    <EnterpriseFrame
+      eyebrow="Hiring team / Candidate pipeline"
+      title="Move high-fit candidates forward."
+      description="Review verified applicants and keep every stage connected to the role that started it."
+    >
+      <section className="rounded-[22px] border border-[#e4e9df] bg-white p-5 sm:p-6">
+        <div className="mb-5 flex items-center justify-between">
+          <div>
+            <p className="text-[10px] font-bold uppercase tracking-wider text-[#9aa5a0]">
+              Live pipeline
+            </p>
+            <h2 className="text-[18px] font-extrabold">
+              {applications.length} applications
+            </h2>
+          </div>
+          <UsersRound className="text-[#91b04e]" size={22} />
+        </div>
+        <div className="space-y-3">
+          {applications.map((application) => (
+            <div
+              key={application.id}
+              className="rounded-2xl border border-[#edf0ea] p-4"
+            >
+              <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-center">
+                <div className="flex items-center gap-3">
+                  <div className="flex h-10 w-10 items-center justify-center rounded-full bg-[#c5d7f0] text-[10px] font-extrabold">
+                    {(application.studentName ?? "VS")
+                      .slice(0, 2)
+                      .toUpperCase()}
+                  </div>
+                  <div>
+                    <p className="text-[12px] font-bold text-[#24364a]">
+                      {application.studentName ?? "Verified student"}
+                    </p>
+                    <p className="mt-1 text-[10px] text-[#8c989d]">
+                      {application.jobTitle} ·{" "}
+                      {application.universityName ?? "Verified university"}
+                    </p>
+                  </div>
                 </div>
-                <div className="space-y-3">
-                    {applications.map((application) => (
-                        <div key={application.id} className="rounded-2xl border border-[#edf0ea] p-4">
-                            <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-center">
-                                <div className="flex items-center gap-3">
-                                    <div className="flex h-10 w-10 items-center justify-center rounded-full bg-[#c5d7f0] text-[10px] font-extrabold">
-                                        {(application.studentName ?? 'VS').slice(0, 2).toUpperCase()}
-                                    </div>
-                                    <div>
-                                        <p className="text-[12px] font-bold text-[#24364a]">{application.studentName ?? 'Verified student'}</p>
-                                        <p className="mt-1 text-[10px] text-[#8c989d]">
-                                            {application.jobTitle} · {application.universityName ?? 'Verified university'}
-                                        </p>
-                                    </div>
-                                </div>
-                                <div className="flex items-center gap-2">
-                                    <span className="rounded-full bg-[#edf3de] px-2.5 py-1 text-[9px] font-extrabold text-[#648030]">
-                                        {application.status}
-                                    </span>
-                                    {!['OFFER', 'HIRED', 'REJECTED', 'WITHDRAWN'].includes(application.status) && (
-                                        <button
-                                            onClick={() => void advance(application)}
-                                            className="inline-flex items-center gap-1 rounded-lg bg-[#132238] px-3 py-2 text-[10px] font-bold text-white"
-                                        >
-                                            <Check size={12} /> Advance
-                                        </button>
-                                    )}
-                                </div>
-                            </div>
-                        </div>
-                    ))}
-                    {!applications.length && (
-                        <Empty icon={UsersRound} title="Pipeline is clear" body="Applications will appear here when students apply to your roles." />
-                    )}
+                <div className="flex items-center gap-2">
+                  <span className="rounded-full bg-[#edf3de] px-2.5 py-1 text-[9px] font-extrabold text-[#648030]">
+                    {application.status}
+                  </span>
+                  {!["OFFER", "HIRED", "REJECTED", "WITHDRAWN"].includes(
+                    application.status,
+                  ) && (
+                    <button
+                      onClick={() => void advance(application)}
+                      className="inline-flex items-center gap-1 rounded-lg bg-[#132238] px-3 py-2 text-[10px] font-bold text-white"
+                    >
+                      <Check size={12} /> Advance
+                    </button>
+                  )}
                 </div>
-            </section>
-        </EnterpriseFrame>
-    );
+              </div>
+            </div>
+          ))}
+          {!applications.length && (
+            <Empty
+              icon={UsersRound}
+              title="Pipeline is clear"
+              body="Applications will appear here when students apply to your roles."
+            />
+          )}
+        </div>
+      </section>
+    </EnterpriseFrame>
+  );
 }
 
 export function EnterpriseInterviews() {
-    const { user } = useAuth();
-    const id = companyId(user);
-    const [interviews, setInterviews] = useState<
-        Array<{ id: string; jobTitle: string; studentName?: string; universityName?: string; status: string }>
-    >([]);
-    useEffect(() => {
-        api.companyApplications(id)
-            .then((response) => setInterviews(response.data.filter((application) => ['INTERVIEW', 'OFFER', 'HIRED'].includes(application.status))))
-            .catch(() => toast.error('Could not load interviews'));
-    }, [id]);
-    return (
-        <EnterpriseFrame
-            eyebrow="Hiring team / Interviews"
-            title="Keep every conversation on track."
-            description="See candidates who have reached interview and offer stages across your campaigns."
-        >
-            <section className="rounded-[22px] border border-[#e4e9df] bg-white p-5 sm:p-6">
-                <div className="mb-5 flex items-center justify-between">
-                    <div>
-                        <p className="text-[10px] font-bold uppercase tracking-wider text-[#9aa5a0]">Interview calendar</p>
-                        <h2 className="text-[18px] font-extrabold">{interviews.length} active conversations</h2>
-                    </div>
-                    <CalendarDays className="text-[#91b04e]" size={22} />
-                </div>
-                <div className="grid gap-3 md:grid-cols-2">
-                    {interviews.map((interview) => (
-                        <div key={interview.id} className="rounded-2xl bg-[#f7f9f4] p-4">
-                            <div className="flex items-center justify-between">
-                                <Clock3 className="text-[#ef6f67]" size={18} />
-                                <span className="text-[9px] font-extrabold uppercase tracking-wider text-[#648030]">{interview.status}</span>
-                            </div>
-                            <p className="mt-4 text-[12px] font-bold text-[#24364a]">{interview.studentName ?? 'Verified student'}</p>
-                            <p className="mt-1 text-[10px] text-[#8c989d]">
-                                {interview.jobTitle} · {interview.universityName ?? 'University partner'}
-                            </p>
-                            <button className="mt-4 w-full rounded-xl border border-[#dfe6d8] py-2.5 text-[10px] font-bold text-[#536474]">
-                                Add interview details
-                            </button>
-                        </div>
-                    ))}
-                </div>
-                {!interviews.length && (
-                    <Empty
-                        icon={CalendarDays}
-                        title="No interviews scheduled"
-                        body="Advance a candidate from screening to interview to see the conversation here."
-                    />
-                )}
-            </section>
-        </EnterpriseFrame>
-    );
+  const { user } = useAuth();
+  const id = companyId(user);
+  const [interviews, setInterviews] = useState<
+    Array<{
+      id: string;
+      jobTitle: string;
+      studentName?: string;
+      universityName?: string;
+      status: string;
+    }>
+  >([]);
+  useEffect(() => {
+    api
+      .companyApplications(id)
+      .then((response) =>
+        setInterviews(
+          response.data.filter((application) =>
+            ["INTERVIEW", "OFFER", "HIRED"].includes(application.status),
+          ),
+        ),
+      )
+      .catch(() => toast.error("Could not load interviews"));
+  }, [id]);
+  return (
+    <EnterpriseFrame
+      eyebrow="Hiring team / Interviews"
+      title="Keep every conversation on track."
+      description="See candidates who have reached interview and offer stages across your campaigns."
+    >
+      <section className="rounded-[22px] border border-[#e4e9df] bg-white p-5 sm:p-6">
+        <div className="mb-5 flex items-center justify-between">
+          <div>
+            <p className="text-[10px] font-bold uppercase tracking-wider text-[#9aa5a0]">
+              Interview calendar
+            </p>
+            <h2 className="text-[18px] font-extrabold">
+              {interviews.length} active conversations
+            </h2>
+          </div>
+          <CalendarDays className="text-[#91b04e]" size={22} />
+        </div>
+        <div className="grid gap-3 md:grid-cols-2">
+          {interviews.map((interview) => (
+            <div key={interview.id} className="rounded-2xl bg-[#f7f9f4] p-4">
+              <div className="flex items-center justify-between">
+                <Clock3 className="text-[#ef6f67]" size={18} />
+                <span className="text-[9px] font-extrabold uppercase tracking-wider text-[#648030]">
+                  {interview.status}
+                </span>
+              </div>
+              <p className="mt-4 text-[12px] font-bold text-[#24364a]">
+                {interview.studentName ?? "Verified student"}
+              </p>
+              <p className="mt-1 text-[10px] text-[#8c989d]">
+                {interview.jobTitle} ·{" "}
+                {interview.universityName ?? "University partner"}
+              </p>
+              <div className="mt-4 flex items-center gap-2 rounded-xl bg-white px-3 py-2.5 text-[10px] font-semibold text-[#7c898f]">
+                <Clock3 size={13} className="text-[#91b04e]" /> Interview
+                details will appear when scheduled
+              </div>
+            </div>
+          ))}
+        </div>
+        {!interviews.length && (
+          <Empty
+            icon={CalendarDays}
+            title="No interviews scheduled"
+            body="Advance a candidate from screening to interview to see the conversation here."
+          />
+        )}
+      </section>
+    </EnterpriseFrame>
+  );
 }
 
 export function EnterpriseSettings() {
-    const { user } = useAuth();
-    const id = companyId(user);
-    const [company, setCompany] = useState<{ id: string; name: string; industry: string; verified: boolean; activeJobs: number } | null>(null);
-    const [name, setName] = useState('');
-    const [industry, setIndustry] = useState('');
-    useEffect(() => {
-        api.company(id)
-            .then((data) => {
-                setCompany(data);
-                setName(data.name);
-                setIndustry(data.industry);
-            })
-            .catch(() => toast.error('Could not load company profile'));
-    }, [id]);
-    const save = async () => {
-        try {
-            const updated = (await api.updateCompany(id, { name, industry })) as typeof company;
-            setCompany(updated);
-            toast.success('Company profile updated');
-        } catch {
-            toast.error('Could not update company profile');
-        }
-    };
-    return (
-        <EnterpriseFrame
-            eyebrow="Hiring team / Company profile"
-            title="Make the company behind the role clear."
-            description="Keep your employer identity, industry, and hiring presence accurate for students and universities."
-        >
-            <section className="max-w-2xl rounded-[22px] border border-[#e4e9df] bg-white p-6 sm:p-7">
-                {company ? (
-                    <>
-                        <div className="mb-6 flex items-center gap-4">
-                            <div className="flex h-14 w-14 items-center justify-center rounded-2xl bg-[#f3d6a2] text-xl font-extrabold">
-                                {company.name.slice(0, 1)}
-                            </div>
-                            <div>
-                                <h2 className="text-xl font-extrabold text-[#24364a]">{company.name}</h2>
-                                <p className="mt-1 inline-flex items-center gap-1 text-[10px] font-bold text-[#648030]">
-                                    <Check size={12} /> {company.verified ? 'Verified employer' : 'Verification pending'}
-                                </p>
-                            </div>
-                        </div>
-                        <div className="space-y-4">
-                            <Field label="Company name" value={name} onChange={setName} />
-                            <Field label="Industry" value={industry} onChange={setIndustry} />
-                        </div>
-                        <div className="mt-6 flex items-center justify-between rounded-2xl bg-[#f7f9f4] p-4">
-                            <div>
-                                <p className="text-[10px] font-bold uppercase tracking-wider text-[#9aa5a0]">Active published roles</p>
-                                <p className="mt-1 text-2xl font-extrabold">{company.activeJobs}</p>
-                            </div>
-                            <button
-                                onClick={() => void save()}
-                                className="inline-flex items-center gap-2 rounded-xl bg-[#132238] px-4 py-3 text-[11px] font-bold text-white"
-                            >
-                                <Save size={14} /> Save profile
-                            </button>
-                        </div>
-                    </>
-                ) : (
-                    <p className="text-[12px] text-[#8c989d]">Loading company profile…</p>
-                )}
-            </section>
-        </EnterpriseFrame>
-    );
+  const { user } = useAuth();
+  const id = companyId(user);
+  const [company, setCompany] = useState<{
+    id: string;
+    name: string;
+    industry: string;
+    verified: boolean;
+    activeJobs: number;
+  } | null>(null);
+  const [name, setName] = useState("");
+  const [industry, setIndustry] = useState("");
+  useEffect(() => {
+    api
+      .company(id)
+      .then((data) => {
+        setCompany(data);
+        setName(data.name);
+        setIndustry(data.industry);
+      })
+      .catch(() => toast.error("Could not load company profile"));
+  }, [id]);
+  const save = async () => {
+    try {
+      const updated = (await api.updateCompany(id, {
+        name,
+        industry,
+      })) as typeof company;
+      setCompany(updated);
+      toast.success("Company profile updated");
+    } catch {
+      toast.error("Could not update company profile");
+    }
+  };
+  return (
+    <EnterpriseFrame
+      eyebrow="Hiring team / Company profile"
+      title="Make the company behind the role clear."
+      description="Keep your employer identity, industry, and hiring presence accurate for students and universities."
+    >
+      <section className="max-w-2xl rounded-[22px] border border-[#e4e9df] bg-white p-6 sm:p-7">
+        {company ? (
+          <>
+            <div className="mb-6 flex items-center gap-4">
+              <div className="flex h-14 w-14 items-center justify-center rounded-2xl bg-[#f3d6a2] text-xl font-extrabold">
+                {company.name.slice(0, 1)}
+              </div>
+              <div>
+                <h2 className="text-xl font-extrabold text-[#24364a]">
+                  {company.name}
+                </h2>
+                <p className="mt-1 inline-flex items-center gap-1 text-[10px] font-bold text-[#648030]">
+                  <Check size={12} />{" "}
+                  {company.verified
+                    ? "Verified employer"
+                    : "Verification pending"}
+                </p>
+              </div>
+            </div>
+            <div className="space-y-4">
+              <Field label="Company name" value={name} onChange={setName} />
+              <Field label="Industry" value={industry} onChange={setIndustry} />
+            </div>
+            <div className="mt-6 flex items-center justify-between rounded-2xl bg-[#f7f9f4] p-4">
+              <div>
+                <p className="text-[10px] font-bold uppercase tracking-wider text-[#9aa5a0]">
+                  Active published roles
+                </p>
+                <p className="mt-1 text-2xl font-extrabold">
+                  {company.activeJobs}
+                </p>
+              </div>
+              <button
+                onClick={() => void save()}
+                className="inline-flex items-center gap-2 rounded-xl bg-[#132238] px-4 py-3 text-[11px] font-bold text-white"
+              >
+                <Save size={14} /> Save profile
+              </button>
+            </div>
+          </>
+        ) : (
+          <p className="text-[12px] text-[#8c989d]">Loading company profile…</p>
+        )}
+      </section>
+    </EnterpriseFrame>
+  );
 }
 
 function EnterpriseFrame({
-    eyebrow,
-    title,
-    description,
-    children,
+  eyebrow,
+  title,
+  description,
+  children,
 }: {
-    eyebrow: string;
-    title: string;
-    description: string;
-    children: React.ReactNode;
+  eyebrow: string;
+  title: string;
+  description: string;
+  children: React.ReactNode;
 }) {
-    return (
-        <AppShell>
-            <div className="mx-auto max-w-[1200px] px-5 py-7 sm:px-8 sm:py-9 lg:px-10">
-                <div className="mb-8">
-                    <p className="mb-2 text-[10px] font-bold uppercase tracking-[0.18em] text-[#9aa09e]">{eyebrow}</p>
-                    <h1 className="text-[31px] font-extrabold tracking-[-0.055em] text-[#132238]">{title}</h1>
-                    <p className="mt-2 text-[13px] text-[#71808e]">{description}</p>
-                </div>
-                {children}
-            </div>
-        </AppShell>
-    );
-}
-function Empty({ icon: Icon, title, body }: { icon: typeof BriefcaseBusiness; title: string; body: string }) {
-    return (
-        <div className="py-10 text-center">
-            <Icon className="mx-auto mb-3 text-[#91b04e]" size={25} />
-            <p className="text-[13px] font-bold text-[#24364a]">{title}</p>
-            <p className="mt-1 text-[11px] text-[#8c989d]">{body}</p>
+  return (
+    <AppShell>
+      <div className="mx-auto max-w-[1200px] px-5 py-7 sm:px-8 sm:py-9 lg:px-10">
+        <div className="mb-8">
+          <p className="mb-2 text-[10px] font-bold uppercase tracking-[0.18em] text-[#9aa09e]">
+            {eyebrow}
+          </p>
+          <h1 className="text-[31px] font-extrabold tracking-[-0.055em] text-[#132238]">
+            {title}
+          </h1>
+          <p className="mt-2 text-[13px] text-[#71808e]">{description}</p>
         </div>
-    );
+        {children}
+      </div>
+    </AppShell>
+  );
 }
-function Field({ label, value, onChange }: { label: string; value: string; onChange: (value: string) => void }) {
-    return (
-        <label className="block">
-            <span className="mb-2 block text-[10px] font-bold uppercase tracking-wider text-[#8d999e]">{label}</span>
-            <input
-                value={value}
-                onChange={(event) => onChange(event.target.value)}
-                className="h-11 w-full rounded-xl border border-[#dfe6d8] bg-[#f8faf5] px-3 text-[12px] font-semibold text-[#24364a] outline-none focus:border-[#aabf79]"
-            />
-        </label>
-    );
+function Empty({
+  icon: Icon,
+  title,
+  body,
+}: {
+  icon: typeof BriefcaseBusiness;
+  title: string;
+  body: string;
+}) {
+  return (
+    <div className="py-10 text-center">
+      <Icon className="mx-auto mb-3 text-[#91b04e]" size={25} />
+      <p className="text-[13px] font-bold text-[#24364a]">{title}</p>
+      <p className="mt-1 text-[11px] text-[#8c989d]">{body}</p>
+    </div>
+  );
+}
+function Field({
+  label,
+  value,
+  onChange,
+}: {
+  label: string;
+  value: string;
+  onChange: (value: string) => void;
+}) {
+  return (
+    <label className="block">
+      <span className="mb-2 block text-[10px] font-bold uppercase tracking-wider text-[#8d999e]">
+        {label}
+      </span>
+      <input
+        value={value}
+        onChange={(event) => onChange(event.target.value)}
+        className="h-11 w-full rounded-xl border border-[#dfe6d8] bg-[#f8faf5] px-3 text-[12px] font-semibold text-[#24364a] outline-none focus:border-[#aabf79]"
+      />
+    </label>
+  );
 }

@@ -20,6 +20,7 @@ import {
   Sparkles,
   UserRound,
   UsersRound,
+  UserCheck,
   X,
 } from "lucide-react";
 import { profile } from "@/data/unibridge";
@@ -61,8 +62,10 @@ const adminNav: NavEntry[] = [
   { label: "Control room", to: "/admin", icon: LayoutDashboard },
   { label: "Moderation queue", to: "/admin/moderation", icon: ShieldCheck, badge: "22" },
   { label: "Company verification", to: "/admin/companies", icon: FileCheck2, badge: "8" },
+  { label: "Student verification", to: "/admin/students", icon: UserCheck },
   { label: "Job quality", to: "/admin/jobs", icon: BriefcaseBusiness },
   { label: "Audit activity", to: "/admin/audit", icon: Activity },
+  { label: "Session activity", to: "/admin/sessions", icon: ShieldCheck },
 ];
 
 const modeConfig: Record<WorkspaceMode, { label: string; section: string; home: string; name: string; initials: string; account: string; avatar: string; nav: NavEntry[]; secondary?: NavEntry[]; guide: string; guideLink: string }> = {
