@@ -1,534 +1,798 @@
-import { randomUUID } from 'node:crypto';
 import { Pool } from 'pg';
 import type {
-	ApplicationStatus,
-	ApplicationSummary,
-	CompanySummary,
-	JobRecommendation,
-	JobSummary,
-	MatchBreakdown,
-	StudentProfile,
-	UniversityAnalytics,
-	WorkModel,
+    ApplicationStatus,
+    ApplicationSummary,
+    CompanySummary,
+    JobRecommendation,
+    JobSummary,
+    StudentProfile,
+    UniversityAnalytics,
+    WorkModel,
 } from '@shared/api';
+import type { EventModel, ModerationCaseModel } from '../models';
+import e from 'express';
+import { hashPassword } from '../auth';
+// import bcrypt from 'bcrypt';
 
 export interface StoredUser {
-	id: string;
-	email: string;
-	displayName: string;
-	role: 'STUDENT' | 'UNIVERSITY' | 'EMPLOYER' | 'ADMIN';
+    id: string;
+    email: string;
+    displayName: string;
+    role: 'STUDENT' | 'UNIVERSITY' | 'EMPLOYER' | 'ADMIN';
+    universityId?: string;
+    companyId?: string;
 }
 
 export interface StoredCompany extends CompanySummary {
-	industry: string;
+    industry: string;
 }
 
 export interface StoredStudent extends StudentProfile {
-	userId: string;
-	major: string;
+    userId: string;
+    major: string;
 }
 
 export interface StoredJob extends JobSummary {
-	requiredEducation: string[];
-	major: string;
-	projectEvidence: string[];
+    description?: string;
+    requiredEducation: string[];
+    major: string;
+    projectEvidence: string[];
 }
 
 export interface StoredApplication extends ApplicationSummary {
-	studentId: string;
+    studentId: string;
 }
 
-export interface StoredModerationCase {
-	id: string;
-	subjectType: 'JOB' | 'COMPANY';
-	subjectId: string;
-	subjectTitle: string;
-	reason: string;
-	risk: 'LOW' | 'MEDIUM' | 'HIGH';
-	status: 'OPEN' | 'APPROVED' | 'REJECTED' | 'ESCALATED';
-	createdAt: string;
-}
+export interface StoredModerationCase extends ModerationCaseModel {}
 
 export interface DashboardData {
-	student: StoredStudent;
-	jobs: JobRecommendation[];
-	applications: StoredApplication[];
-	savedJobs: number;
-	notifications: number;
+    student: StoredStudent;
+    recommendations: JobRecommendation[];
+    applications: StoredApplication[];
+    savedJobs: number;
+    notifications: number;
 }
 
+export type StoredEvent = EventModel;
+
 const skillAliases: Record<string, string> = {
-	js: 'javascript',
-	ecmascript: 'javascript',
-	node: 'node.js',
-	nodejs: 'node.js',
-	postgres: 'postgresql',
-	postgresql: 'postgresql',
-	reactjs: 'react',
+    js: 'javascript',
+    ecmascript: 'javascript',
+    node: 'node.js',
+    nodejs: 'node.js',
+    postgres: 'postgresql',
+    postgresql: 'postgresql',
+    reactjs: 'react',
 };
 
 const normalizeSkill = (skill: string) => skillAliases[skill.toLowerCase().replace(/[\s-]/g, '')] ?? skill.toLowerCase().trim();
 const unique = (values: string[]) => [...new Set(values.map(normalizeSkill))];
+const asArray = <T>(value: unknown): T[] => (Array.isArray(value) ? value : []);
+const iso = (value: unknown) => (value instanceof Date ? value.toISOString() : String(value));
 
 export function calculateMatch(student: StoredStudent, job: StoredJob): JobRecommendation {
-	const studentSkills = unique(student.skills.map((skill) => skill.name));
-	const required = unique(job.requiredSkills);
-	const preferred = unique(job.preferredSkills);
-	const requiredMatches = required.filter((skill) => studentSkills.includes(skill));
-	const preferredMatches = preferred.filter((skill) => studentSkills.includes(skill));
-	const missingSkills = required.filter((skill) => !studentSkills.includes(skill));
-	const requiredSkillFit = required.length ? (requiredMatches.length / required.length) * 100 : 100;
-	const preferredSkillFit = preferred.length ? (preferredMatches.length / preferred.length) * 100 : 100;
-	const educationCompatibility =
-		student.major.toLowerCase().includes(job.major.toLowerCase()) ||
-		job.requiredEducation.some((field) => student.major.toLowerCase().includes(field.toLowerCase()))
-			? 100
-			: 55;
-	const projectEvidence = requiredMatches.some((skill) => job.projectEvidence.map(normalizeSkill).includes(skill))
-		? 100
-		: requiredMatches.length
-			? 72
-			: 35;
-	const graduationAvailability = job.graduationYears.length === 0 || job.graduationYears.includes(student.graduationYear) ? 100 : 20;
-	const locationFit = student.preferredLocations.some((location) => location.toLowerCase() === job.location.toLowerCase())
-		? 100
-		: job.workModel === 'REMOTE' && student.workModels.includes('REMOTE')
-			? 100
-			: 55;
-	const preferenceFit =
-		student.employmentTypes.includes(job.type) && student.workModels.includes(job.workModel)
-			? 100
-			: student.employmentTypes.includes(job.type) || student.workModels.includes(job.workModel)
-				? 65
-				: 35;
-	const semanticSimilarity = Math.min(100, 45 + requiredMatches.length * 18 + preferredMatches.length * 8 + (job.projectEvidence.length ? 7 : 0));
-	const score = Math.round(
-		requiredSkillFit * 0.35 +
-			preferredSkillFit * 0.15 +
-			semanticSimilarity * 0.15 +
-			educationCompatibility * 0.1 +
-			projectEvidence * 0.1 +
-			graduationAvailability * 0.05 +
-			locationFit * 0.05 +
-			preferenceFit * 0.05,
-	);
-	const reasons = [
-		requiredMatches.length
-			? `${requiredMatches.length}/${required.length || requiredMatches.length} required skills matched`
-			: 'Profile is still building required skill evidence',
-		graduationAvailability >= 80 ? 'Graduation window matches' : 'Graduation window may need confirmation',
-		locationFit >= 80 ? 'Location or work model matches' : 'Location preference is not an exact match',
-	];
-	return {
-		...job,
-		score,
-		breakdown: {
-			requiredSkillFit: Math.round(requiredSkillFit),
-			preferredSkillFit: Math.round(preferredSkillFit),
-			semanticSimilarity: Math.round(semanticSimilarity),
-			educationCompatibility: Math.round(educationCompatibility),
-			projectEvidence: Math.round(projectEvidence),
-			graduationAvailability: Math.round(graduationAvailability),
-			locationWorkModelFit: Math.round(locationFit),
-			preferenceFit: Math.round(preferenceFit),
-			reasons,
-			missingSkills,
-		},
-	};
+    const studentSkills = unique(student.skills.map((skill) => skill.name));
+    const required = unique(job.requiredSkills);
+    const preferred = unique(job.preferredSkills);
+    const requiredMatches = required.filter((skill) => studentSkills.includes(skill));
+    const preferredMatches = preferred.filter((skill) => studentSkills.includes(skill));
+    const missingSkills = required.filter((skill) => !studentSkills.includes(skill));
+    const requiredSkillFit = required.length ? (requiredMatches.length / required.length) * 100 : 100;
+    const preferredSkillFit = preferred.length ? (preferredMatches.length / preferred.length) * 100 : 100;
+    const educationCompatibility =
+        student.major.toLowerCase().includes(job.major.toLowerCase()) ||
+        job.requiredEducation.some((field) => student.major.toLowerCase().includes(field.toLowerCase()))
+            ? 100
+            : 55;
+    const projectEvidence = requiredMatches.some((skill) => job.projectEvidence.map(normalizeSkill).includes(skill))
+        ? 100
+        : requiredMatches.length
+          ? 72
+          : 35;
+    const graduationAvailability = job.graduationYears.length === 0 || job.graduationYears.includes(student.graduationYear) ? 100 : 20;
+    const locationFit = student.preferredLocations.some((location) => location.toLowerCase() === job.location.toLowerCase())
+        ? 100
+        : job.workModel === 'REMOTE' && student.workModels.includes('REMOTE')
+          ? 100
+          : 55;
+    const preferenceFit =
+        student.employmentTypes.includes(job.type) && student.workModels.includes(job.workModel)
+            ? 100
+            : student.employmentTypes.includes(job.type) || student.workModels.includes(job.workModel)
+              ? 65
+              : 35;
+    const semanticSimilarity = Math.min(100, 45 + requiredMatches.length * 18 + preferredMatches.length * 8 + (job.projectEvidence.length ? 7 : 0));
+    const score = Math.round(
+        requiredSkillFit * 0.35 +
+            preferredSkillFit * 0.15 +
+            semanticSimilarity * 0.15 +
+            educationCompatibility * 0.1 +
+            projectEvidence * 0.1 +
+            graduationAvailability * 0.05 +
+            locationFit * 0.05 +
+            preferenceFit * 0.05,
+    );
+    const reasons = [
+        requiredMatches.length
+            ? `${requiredMatches.length}/${required.length || requiredMatches.length} required skills matched`
+            : 'Profile is still building required skill evidence',
+        graduationAvailability >= 80 ? 'Graduation window matches' : 'Graduation window may need confirmation',
+        locationFit >= 80 ? 'Location or work model matches' : 'Location preference is not an exact match',
+    ];
+    return {
+        ...toSummary(job),
+        score,
+        breakdown: {
+            requiredSkillFit: Math.round(requiredSkillFit),
+            preferredSkillFit: Math.round(preferredSkillFit),
+            semanticSimilarity: Math.round(semanticSimilarity),
+            educationCompatibility: Math.round(educationCompatibility),
+            projectEvidence: Math.round(projectEvidence),
+            graduationAvailability: Math.round(graduationAvailability),
+            locationWorkModelFit: Math.round(locationFit),
+            preferenceFit: Math.round(preferenceFit),
+            reasons,
+            missingSkills,
+        },
+    };
 }
 
 export class DataStore {
-	readonly pool?: Pool;
-	readonly mode: 'memory' | 'postgres';
-	private readonly students = new Map<string, StoredStudent>();
-	private readonly jobs = new Map<string, StoredJob>();
-	private readonly companies = new Map<string, StoredCompany>();
-	private readonly applications = new Map<string, StoredApplication>();
-	private readonly savedJobs = new Map<string, Set<string>>();
-	private readonly moderationCases = new Map<string, StoredModerationCase>();
+    readonly pool: Pool;
+    readonly mode = 'postgres' as const;
 
-	constructor(databaseUrl = process.env.DATABASE_URL) {
-		this.mode = databaseUrl ? 'postgres' : 'memory';
-		if (databaseUrl) this.pool = new Pool({ connectionString: databaseUrl, max: 5, idleTimeoutMillis: 30_000 });
-		this.seed();
-	}
+    constructor(databaseUrl = process.env.DATABASE_URL) {
+        if (!databaseUrl) throw new Error('DATABASE_URL is required. Run PostgreSQL migrations and configure DATABASE_URL before starting the API.');
+        this.pool = new Pool({ connectionString: databaseUrl, max: 10, idleTimeoutMillis: 30_000 });
+    }
 
-	private seed() {
-		this.companies.set('50000000-0000-0000-0000-000000000001', {
-			id: '50000000-0000-0000-0000-000000000001',
-			name: 'VNG Corporation',
-			industry: 'Technology',
-			verified: true,
-			activeJobs: 8,
-		});
-		this.companies.set('50000000-0000-0000-0000-000000000002', {
-			id: '50000000-0000-0000-0000-000000000002',
-			name: 'Nexon Labs',
-			industry: 'Technology',
-			verified: true,
-			activeJobs: 4,
-		});
-		this.companies.set('50000000-0000-0000-0000-000000000003', {
-			id: '50000000-0000-0000-0000-000000000003',
-			name: 'MoMo',
-			industry: 'Fintech',
-			verified: true,
-			activeJobs: 5,
-		});
-		this.students.set('30000000-0000-0000-0000-000000000001', {
-			id: '30000000-0000-0000-0000-000000000001',
-			userId: '20000000-0000-0000-0000-000000000001',
-			universityId: '10000000-0000-0000-0000-000000000001',
-			universityName: 'RMIT University Vietnam',
-			program: 'Digital Design',
-			major: 'Digital Design',
-			graduationYear: 2025,
-			skills: [
-				{ skillId: '40000000-0000-0000-0000-000000000001', name: 'React', level: 3, evidence: ['portfolio project'] },
-				{ skillId: '40000000-0000-0000-0000-000000000002', name: 'TypeScript', level: 3, evidence: ['coursework', 'portfolio project'] },
-				{ skillId: '40000000-0000-0000-0000-000000000003', name: 'Figma', level: 5, evidence: ['portfolio project'] },
-				{ skillId: '40000000-0000-0000-0000-000000000004', name: 'Product Design', level: 4, evidence: ['portfolio project'] },
-				{ skillId: '40000000-0000-0000-0000-000000000005', name: 'User Research', level: 3, evidence: ['coursework'] },
-			],
-			experienceMonths: 4,
-			preferredLocations: ['Ho Chi Minh City', 'Da Nang'],
-			workModels: ['HYBRID', 'REMOTE'],
-			employmentTypes: ['INTERNSHIP', 'FRESHER'],
-			profileCompletion: 78,
-		});
-		this.jobs.set('60000000-0000-0000-0000-000000000001', {
-			id: '60000000-0000-0000-0000-000000000001',
-			companyId: '50000000-0000-0000-0000-000000000001',
-			companyName: 'VNG Corporation',
-			title: 'Frontend Engineer Intern',
-			type: 'INTERNSHIP',
-			location: 'Ho Chi Minh City',
-			workModel: 'HYBRID',
-			salaryMin: 400,
-			salaryMax: 650,
-			currency: 'USD',
-			requiredSkills: ['React', 'TypeScript'],
-			preferredSkills: ['Figma'],
-			graduationYears: [2025, 2026],
-			deadline: '2024-07-30',
-			verifiedEmployer: true,
-			status: 'PUBLISHED',
-			requiredEducation: ['Computer Science', 'Digital Design'],
-			major: 'Digital',
-			projectEvidence: ['React', 'Figma'],
-		});
-		this.jobs.set('60000000-0000-0000-0000-000000000002', {
-			id: '60000000-0000-0000-0000-000000000002',
-			companyId: '50000000-0000-0000-0000-000000000002',
-			companyName: 'Nexon Labs',
-			title: 'Product Designer, Early Career',
-			type: 'FRESHER',
-			location: 'Da Nang',
-			workModel: 'REMOTE',
-			salaryMin: 900,
-			salaryMax: 1300,
-			currency: 'USD',
-			requiredSkills: ['Figma', 'Product Design'],
-			preferredSkills: ['User Research'],
-			graduationYears: [2025, 2026],
-			deadline: '2024-08-10',
-			verifiedEmployer: true,
-			status: 'PUBLISHED',
-			requiredEducation: ['Design', 'Digital'],
-			major: 'Design',
-			projectEvidence: ['Figma', 'User Research'],
-		});
-		this.jobs.set('60000000-0000-0000-0000-000000000003', {
-			id: '60000000-0000-0000-0000-000000000003',
-			companyId: '50000000-0000-0000-0000-000000000003',
-			companyName: 'MoMo',
-			title: 'Junior Data Analyst',
-			type: 'GRADUATE',
-			location: 'Ho Chi Minh City',
-			workModel: 'ONSITE',
-			salaryMin: 1100,
-			salaryMax: 1600,
-			currency: 'USD',
-			requiredSkills: ['SQL', 'Python'],
-			preferredSkills: ['Tableau'],
-			graduationYears: [2024, 2025],
-			deadline: '2024-08-25',
-			verifiedEmployer: true,
-			status: 'PUBLISHED',
-			requiredEducation: ['Data', 'Computer Science'],
-			major: 'Data',
-			projectEvidence: [],
-		});
-		const applicationOne: StoredApplication = {
-			id: '70000000-0000-0000-0000-000000000001',
-			studentId: '30000000-0000-0000-0000-000000000001',
-			jobId: '60000000-0000-0000-0000-000000000001',
-			jobTitle: 'Frontend Engineer Intern',
-			companyName: 'VNG Corporation',
-			status: 'INTERVIEW',
-			appliedAt: '2024-06-10T10:00:00.000Z',
-			updatedAt: '2024-06-17T10:00:00.000Z',
-		};
-		const applicationTwo: StoredApplication = {
-			id: '70000000-0000-0000-0000-000000000002',
-			studentId: '30000000-0000-0000-0000-000000000001',
-			jobId: '60000000-0000-0000-0000-000000000002',
-			jobTitle: 'Product Designer, Early Career',
-			companyName: 'Nexon Labs',
-			status: 'ASSESSMENT',
-			appliedAt: '2024-06-12T10:00:00.000Z',
-			updatedAt: '2024-06-16T10:00:00.000Z',
-		};
-		this.applications.set(applicationOne.id, applicationOne);
-		this.applications.set(applicationTwo.id, applicationTwo);
-		const cases: StoredModerationCase[] = [
-			{
-				id: '80000000-0000-0000-0000-000000000001',
-				subjectType: 'JOB',
-				subjectId: '60000000-0000-0000-0000-000000000001',
-				subjectTitle: 'Frontend Engineer Intern',
-				reason: 'Routine quality review',
-				risk: 'LOW',
-				status: 'OPEN',
-				createdAt: '2024-06-18T10:00:00.000Z',
-			},
-			{
-				id: '80000000-0000-0000-0000-000000000002',
-				subjectType: 'COMPANY',
-				subjectId: '50000000-0000-0000-0000-000000000002',
-				subjectTitle: 'Nexon Labs',
-				reason: 'Business verification',
-				risk: 'MEDIUM',
-				status: 'OPEN',
-				createdAt: '2024-06-18T09:30:00.000Z',
-			},
-		];
-		cases.forEach((item) => this.moderationCases.set(item.id, item));
-	}
+    async health() {
+        try {
+            await this.pool.query('SELECT 1');
+            return { mode: this.mode, connected: true };
+        } catch {
+            return { mode: this.mode, connected: false };
+        }
+    }
 
-	async health() {
-		if (!this.pool) return { mode: this.mode, connected: false };
-		try {
-			await this.pool.query('SELECT 1');
-			return { mode: this.mode, connected: true };
-		} catch {
-			return { mode: this.mode, connected: false };
-		}
-	}
+    async listUniversities() {
+        const { rows } = await this.pool.query('SELECT id, name, slug, domain, verified FROM universities ORDER BY name');
+        return rows;
+    }
 
-	getStudent(id: string) {
-		return this.students.get(id);
-	}
-	getStudentByUserId(userId: string) {
-		return [...this.students.values()].find((student) => student.userId === userId);
-	}
-	updateStudent(
-		id: string,
-		patch: Partial<
-			Pick<StoredStudent, 'program' | 'graduationYear' | 'preferredLocations' | 'workModels' | 'employmentTypes' | 'profileCompletion'>
-		>,
-	) {
-		const current = this.students.get(id);
-		if (!current) return undefined;
-		const updated = { ...current, ...patch };
-		this.students.set(id, updated);
-		return updated;
-	}
-	getSkills(studentId: string) {
-		return this.students.get(studentId)?.skills ?? [];
-	}
-	getJob(id: string) {
-		const job = this.jobs.get(id);
-		return job ? this.toSummary(job) : undefined;
-	}
-	getStoredJob(id: string) {
-		return this.jobs.get(id);
-	}
-	listJobs(filters: { query?: string; type?: string; location?: string; workModel?: WorkModel; verified?: boolean }) {
-		return [...this.jobs.values()]
-			.filter((job) => job.status === 'PUBLISHED')
-			.filter(
-				(job) =>
-					!filters.query ||
-					`${job.title} ${job.companyName} ${job.requiredSkills.join(' ')}`.toLowerCase().includes(filters.query.toLowerCase()),
-			)
-			.filter((job) => !filters.type || job.type === filters.type)
-			.filter((job) => !filters.location || job.location.toLowerCase().includes(filters.location.toLowerCase()))
-			.filter((job) => !filters.workModel || job.workModel === filters.workModel)
-			.filter((job) => filters.verified === undefined || job.verifiedEmployer === filters.verified)
-			.map((job) => this.toSummary(job));
-	}
-	createJob(input: Partial<StoredJob> & Pick<StoredJob, 'companyId' | 'title' | 'type' | 'workModel'>) {
-		const company = this.companies.get(input.companyId);
-		const job: StoredJob = {
-			id: randomUUID(),
-			companyId: input.companyId,
-			companyName: company?.name ?? 'New company',
-			title: input.title,
-			type: input.type,
-			workModel: input.workModel,
-			location: input.location ?? 'Ho Chi Minh City',
-			salaryMin: input.salaryMin,
-			salaryMax: input.salaryMax,
-			currency: input.currency ?? 'USD',
-			requiredSkills: input.requiredSkills ?? [],
-			preferredSkills: input.preferredSkills ?? [],
-			graduationYears: input.graduationYears ?? [],
-			deadline: input.deadline ?? new Date(Date.now() + 30 * 86400000).toISOString().slice(0, 10),
-			verifiedEmployer: company?.verified ?? false,
-			status: input.status ?? 'DRAFT',
-			requiredEducation: input.requiredEducation ?? [],
-			major: input.major ?? '',
-			projectEvidence: input.projectEvidence ?? [],
-		};
-		this.jobs.set(job.id, job);
-		return this.toSummary(job);
-	}
-	updateJob(id: string, patch: Partial<StoredJob>) {
-		const current = this.jobs.get(id);
-		if (!current) return undefined;
-		const updated = { ...current, ...patch };
-		this.jobs.set(id, updated);
-		return this.toSummary(updated);
-	}
-	deleteJob(id: string) {
-		return this.jobs.delete(id);
-	}
-	apply(studentId: string, job: StoredJob, coverLetter?: string) {
-		const existing = [...this.applications.values()].find((application) => application.studentId === studentId && application.jobId === job.id);
-		if (existing) return { application: existing, created: false };
-		const now = new Date().toISOString();
-		const application: StoredApplication = {
-			id: randomUUID(),
-			studentId,
-			jobId: job.id,
-			jobTitle: job.title,
-			companyName: job.companyName,
-			status: 'APPLIED',
-			appliedAt: now,
-			updatedAt: now,
-		};
-		this.applications.set(application.id, application);
-		void coverLetter;
-		return { application, created: true };
-	}
-	listApplications(studentId: string) {
-		return [...this.applications.values()].filter((application) => application.studentId === studentId);
-	}
-	getApplication(id: string, studentId?: string) {
-		const application = this.applications.get(id);
-		return application && (!studentId || application.studentId === studentId) ? application : undefined;
-	}
-	updateApplication(id: string, status: ApplicationStatus, studentId?: string) {
-		const application = this.getApplication(id, studentId);
-		if (!application) return undefined;
-		const updated = { ...application, status, updatedAt: new Date().toISOString() };
-		this.applications.set(id, updated);
-		return updated;
-	}
-	saveJob(studentId: string, jobId: string) {
-		const saved = this.savedJobs.get(studentId) ?? new Set<string>();
-		saved.add(jobId);
-		this.savedJobs.set(studentId, saved);
-		return [...saved];
-	}
-	unsaveJob(studentId: string, jobId: string) {
-		const saved = this.savedJobs.get(studentId) ?? new Set<string>();
-		saved.delete(jobId);
-		this.savedJobs.set(studentId, saved);
-		return [...saved];
-	}
-	getSavedJobs(studentId: string) {
-		return [...(this.savedJobs.get(studentId) ?? new Set<string>())];
-	}
-	recommendations(studentId: string) {
-		const student = this.students.get(studentId);
-		if (!student) return [];
-		return [...this.jobs.values()]
-			.filter((job) => job.status === 'PUBLISHED')
-			.map((job) => calculateMatch(student, job))
-			.sort((a, b) => b.score - a.score);
-	}
-	skillGap(studentId: string, jobId: string) {
-		const student = this.students.get(studentId);
-		const job = this.jobs.get(jobId);
-		if (!student || !job) return undefined;
-		const match = calculateMatch(student, job);
-		return {
-			jobId,
-			score: match.score,
-			missingSkills: match.breakdown.missingSkills,
-			strengths: match.breakdown.reasons,
-			nextSteps: match.breakdown.missingSkills.map((skill) => `Build one small ${skill} project and add evidence to your profile.`),
-		};
-	}
-	listModeration(status = 'OPEN') {
-		return [...this.moderationCases.values()].filter((item) => status === 'ALL' || item.status === status);
-	}
-	resolveModeration(id: string, status: 'APPROVED' | 'REJECTED' | 'ESCALATED') {
-		const item = this.moderationCases.get(id);
-		if (!item) return undefined;
-		const updated = { ...item, status };
-		this.moderationCases.set(id, updated);
-		return updated;
-	}
-	universityAnalytics(): UniversityAnalytics {
-		return {
-			verifiedStudents: 2846,
-			activeApplications: 524,
-			placementRate: 68.2,
-			employerPartners: 42,
-			funnel: [
-				{ label: 'Verified', value: 2846 },
-				{ label: 'Active', value: 1968 },
-				{ label: 'Interviews', value: 1074 },
-				{ label: 'Placed', value: 612 },
-			],
-			skillDemand: [
-				{ skill: 'Data analysis', percentage: 86 },
-				{ skill: 'Product design', percentage: 74 },
-				{ skill: 'React / frontend', percentage: 68 },
-				{ skill: 'Communication', percentage: 59 },
-			],
-		};
-	}
-	companiesList() {
-		return [...this.companies.values()];
-	}
-	getCompany(id: string) {
-		return this.companies.get(id);
-	}
-	createCompany(input: { name: string; industry?: string; domain?: string }) {
-		const company: StoredCompany = {
-			id: randomUUID(),
-			name: input.name,
-			industry: input.industry ?? 'Technology',
-			verified: false,
-			activeJobs: 0,
-		};
-		this.companies.set(company.id, company);
-		return company;
-	}
-	verifyCompany(id: string, verified: boolean) {
-		const company = this.companies.get(id);
-		if (!company) return undefined;
-		const updated = { ...company, verified };
-		this.companies.set(id, updated);
-		return updated;
-	}
-	toDashboard(studentId: string): DashboardData | undefined {
-		const student = this.students.get(studentId);
-		if (!student) return undefined;
-		return {
-			student,
-			jobs: this.recommendations(studentId),
-			applications: this.listApplications(studentId),
-			savedJobs: this.getSavedJobs(studentId).length,
-			notifications: 4,
-		};
-	}
-	private toSummary(job: StoredJob): JobSummary {
-		const { major: _major, projectEvidence: _projectEvidence, requiredEducation: _requiredEducation, ...summary } = job;
-		return summary;
-	}
+    async getUniversity(id: string) {
+        const { rows } = await this.pool.query('SELECT id, name, slug, domain, verified FROM universities WHERE id = $1', [id]);
+        return rows[0];
+    }
+
+    async createUniversity(input: { name: string; slug: string; domain?: string }) {
+        const { rows } = await this.pool.query(
+            'INSERT INTO universities (name, slug, domain) VALUES ($1, $2, $3) RETURNING id, name, slug, domain, verified',
+            [input.name, input.slug, input.domain ?? null],
+        );
+        return rows[0];
+    }
+
+    async updateUniversity(id: string, patch: Partial<{ name: string; slug: string; domain?: string; verified: boolean }>) {
+        const { rows } = await this.pool.query(
+            'UPDATE universities SET name = COALESCE($2, name), slug = COALESCE($3, slug), domain = COALESCE($4, domain), verified = COALESCE($5, verified) WHERE id = $1 RETURNING id, name, slug, domain, verified',
+            [id, patch.name ?? null, patch.slug ?? null, patch.domain ?? null, patch.verified ?? null],
+        );
+        return rows[0];
+    }
+
+    async deleteUniversity(id: string) {
+        const result = await this.pool.query('DELETE FROM universities WHERE id = $1', [id]);
+        return result.rowCount > 0;
+    }
+
+    async listPartnerships(universityId: string) {
+        const { rows } = await this.pool.query(
+            'SELECT p.university_id AS "universityId", p.company_id AS "companyId", p.status, c.id, c.name, c.industry, c.verified, (SELECT COUNT(*)::int FROM jobs j WHERE j.company_id = c.id AND j.status = \'PUBLISHED\') AS "activeJobs" FROM university_company_partnerships p JOIN companies c ON c.id = p.company_id WHERE p.university_id = $1 ORDER BY c.name',
+            [universityId],
+        );
+        return rows.map(({ universityId, companyId, status, id, name, industry, verified, activeJobs }) => ({
+            universityId,
+            companyId,
+            status,
+            company: { id, name, industry: industry ?? 'Other', verified, activeJobs },
+        }));
+    }
+
+    async addPartnership(universityId: string, companyId: string) {
+        const { rows } = await this.pool.query(
+            'INSERT INTO university_company_partnerships (university_id, company_id) SELECT $1, $2 WHERE EXISTS (SELECT 1 FROM universities WHERE id = $1) AND EXISTS (SELECT 1 FROM companies WHERE id = $2) ON CONFLICT (university_id, company_id) DO UPDATE SET status = \'ACTIVE\' RETURNING university_id AS "universityId", company_id AS "companyId", status',
+            [universityId, companyId],
+        );
+        if (!rows[0]) return undefined;
+        const company = await this.getCompany(companyId);
+        return { ...rows[0], company };
+    }
+
+    async removePartnership(universityId: string, companyId: string) {
+        const result = await this.pool.query('DELETE FROM university_company_partnerships WHERE university_id = $1 AND company_id = $2', [
+            universityId,
+            companyId,
+        ]);
+        return result.rowCount > 0;
+    }
+
+    async getStudent(id: string) {
+        const { rows } = await this.pool.query(this.studentQuery('s.id = $1'), [id]);
+        return rows[0] ? this.mapStudent(rows[0]) : undefined;
+    }
+
+    async getStudentByUserId(userId: string) {
+        const { rows } = await this.pool.query(this.studentQuery('s.user_id = $1'), [userId]);
+        return rows[0] ? this.mapStudent(rows[0]) : undefined;
+    }
+
+    async updateStudent(
+        id: string,
+        patch: Partial<
+            Pick<StoredStudent, 'program' | 'graduationYear' | 'preferredLocations' | 'workModels' | 'employmentTypes' | 'profileCompletion'>
+        >,
+    ) {
+        const { rows } = await this.pool.query(
+            'UPDATE students SET program = COALESCE($2, program), graduation_year = COALESCE($3, graduation_year), preferred_locations = COALESCE($4::jsonb, preferred_locations), work_models = COALESCE($5::jsonb, work_models), employment_types = COALESCE($6::jsonb, employment_types), profile_completion = COALESCE($7, profile_completion), updated_at = NOW() WHERE id = $1 RETURNING id',
+            [
+                id,
+                patch.program ?? null,
+                patch.graduationYear ?? null,
+                patch.preferredLocations ? JSON.stringify(patch.preferredLocations) : null,
+                patch.workModels ? JSON.stringify(patch.workModels) : null,
+                patch.employmentTypes ? JSON.stringify(patch.employmentTypes) : null,
+                patch.profileCompletion ?? null,
+            ],
+        );
+        return rows[0] ? this.getStudent(id) : undefined;
+    }
+
+    async getSkills(studentId: string) {
+        const { rows } = await this.pool.query(
+            'SELECT sk.id AS "skillId", sk.name, ss.proficiency AS level, ss.evidence FROM student_skills ss JOIN skills sk ON sk.id = ss.skill_id WHERE ss.student_id = $1 ORDER BY sk.name',
+            [studentId],
+        );
+        return rows.map((row) => ({ ...row, evidence: asArray<string>(row.evidence) }));
+    }
+
+    async getJob(id: string) {
+        const job = await this.getStoredJob(id);
+        return job ? toSummary(job) : undefined;
+    }
+
+    async getStoredJob(id: string) {
+        const { rows } = await this.pool.query(this.jobQuery('j.id = $1'), [id]);
+        return rows[0] ? this.mapJob(rows[0]) : undefined;
+    }
+
+    async listJobs(filters: { query?: string; type?: string; location?: string; workModel?: WorkModel; verified?: boolean }) {
+        const conditions = ["j.status = 'PUBLISHED'"];
+        const params: unknown[] = [];
+        const add = (condition: string, value: unknown) => {
+            params.push(value);
+            conditions.push(condition.replace('?', `$${params.length}`));
+        };
+        if (filters.query) add("(LOWER(j.title || ' ' || c.name || ' ' || COALESCE(j.description, '')) LIKE LOWER('%' || ? || '%'))", filters.query);
+        if (filters.type) add('j.job_type = ?', filters.type);
+        if (filters.location)
+            add(
+                "EXISTS (SELECT 1 FROM job_locations jl WHERE jl.job_id = j.id AND LOWER(jl.location) LIKE LOWER('%' || ? || '%'))",
+                filters.location,
+            );
+        if (filters.workModel) add('j.work_model = ?', filters.workModel);
+        if (filters.verified !== undefined) add('c.verified = ?', filters.verified);
+        const { rows } = await this.pool.query(`${this.jobQuery(conditions.join(' AND '))} ORDER BY j.created_at DESC`, params);
+        return rows.map((row) => toSummary(this.mapJob(row)));
+    }
+
+    async createJob(input: Partial<StoredJob> & Pick<StoredJob, 'companyId' | 'title' | 'type' | 'workModel'>) {
+        const client = await this.pool.connect();
+        try {
+            await client.query('BEGIN');
+            const company = await client.query('SELECT id, name, verified FROM companies WHERE id = $1', [input.companyId]);
+            if (!company.rows[0]) return undefined;
+            const job = await client.query(
+                'INSERT INTO jobs (company_id, title, description, job_type, work_model, salary_min, salary_max, currency, deadline, status, required_education, graduation_years) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11::jsonb, $12::jsonb) RETURNING id',
+                [
+                    input.companyId,
+                    input.title,
+                    input.description ?? '',
+                    input.type,
+                    input.workModel,
+                    input.salaryMin ?? null,
+                    input.salaryMax ?? null,
+                    input.currency ?? 'USD',
+                    input.deadline ?? null,
+                    input.status ?? 'DRAFT',
+                    JSON.stringify(input.requiredEducation ?? []),
+                    JSON.stringify(input.graduationYears ?? []),
+                ],
+            );
+            const jobId = job.rows[0].id;
+            await this.replaceJobSkills(client, jobId, input.requiredSkills ?? [], input.preferredSkills ?? []);
+            await client.query('COMMIT');
+            return this.getJob(jobId);
+        } catch (error) {
+            await client.query('ROLLBACK');
+            throw error;
+        } finally {
+            client.release();
+        }
+    }
+
+    async updateJob(id: string, patch: Partial<StoredJob>) {
+        const client = await this.pool.connect();
+        try {
+            await client.query('BEGIN');
+            const result = await client.query(
+                'UPDATE jobs SET title = COALESCE($2, title), description = COALESCE($3, description), job_type = COALESCE($4, job_type), work_model = COALESCE($5, work_model), salary_min = COALESCE($6, salary_min), salary_max = COALESCE($7, salary_max), currency = COALESCE($8, currency), deadline = COALESCE($9, deadline), status = COALESCE($10, status), required_education = COALESCE($11::jsonb, required_education), graduation_years = COALESCE($12::jsonb, graduation_years), updated_at = NOW() WHERE id = $1 RETURNING id',
+                [
+                    id,
+                    patch.title ?? null,
+                    patch.description ?? null,
+                    patch.type ?? null,
+                    patch.workModel ?? null,
+                    patch.salaryMin ?? null,
+                    patch.salaryMax ?? null,
+                    patch.currency ?? null,
+                    patch.deadline ?? null,
+                    patch.status ?? null,
+                    patch.requiredEducation ? JSON.stringify(patch.requiredEducation) : null,
+                    patch.graduationYears ? JSON.stringify(patch.graduationYears) : null,
+                ],
+            );
+            if (!result.rows[0]) {
+                await client.query('ROLLBACK');
+                return undefined;
+            }
+            if (patch.requiredSkills || patch.preferredSkills) {
+                const current = await this.getStoredJob(id);
+                await this.replaceJobSkills(
+                    client,
+                    id,
+                    patch.requiredSkills ?? current?.requiredSkills ?? [],
+                    patch.preferredSkills ?? current?.preferredSkills ?? [],
+                );
+            }
+            await client.query('COMMIT');
+            return this.getJob(id);
+        } catch (error) {
+            await client.query('ROLLBACK');
+            throw error;
+        } finally {
+            client.release();
+        }
+    }
+
+    async deleteJob(id: string) {
+        const result = await this.pool.query('DELETE FROM jobs WHERE id = $1', [id]);
+        return result.rowCount > 0;
+    }
+
+    async apply(studentId: string, job: StoredJob, coverLetter?: string) {
+        const { rows } = await this.pool.query(
+            "INSERT INTO applications (student_id, job_id, status, cover_letter) VALUES ($1, $2, 'APPLIED', $3) ON CONFLICT (student_id, job_id) DO UPDATE SET updated_at = applications.updated_at RETURNING id, (xmax = 0) AS created",
+            [studentId, job.id, coverLetter ?? null],
+        );
+        const application = await this.getApplication(rows[0].id);
+        return { application, created: rows[0].created };
+    }
+
+    async listApplications(studentId: string) {
+        const { rows } = await this.pool.query(this.applicationQuery('a.student_id = $1'), [studentId]);
+        return rows.map(this.mapApplication);
+    }
+
+    async getApplication(id: string, studentId?: string) {
+        const params: unknown[] = [id];
+        const condition = studentId ? 'a.id = $1 AND a.student_id = $2' : 'a.id = $1';
+        if (studentId) params.push(studentId);
+        const { rows } = await this.pool.query(this.applicationQuery(condition), params);
+        return rows[0] ? this.mapApplication(rows[0]) : undefined;
+    }
+
+    async updateApplication(id: string, status: ApplicationStatus, studentId?: string, actorUserId?: string) {
+        const current = await this.getApplication(id, studentId);
+        if (!current) return undefined;
+        const client = await this.pool.connect();
+        try {
+            await client.query('BEGIN');
+            await client.query('UPDATE applications SET status = $2, updated_at = NOW() WHERE id = $1', [id, status]);
+            await client.query('INSERT INTO application_events (application_id, from_status, to_status, actor_user_id) VALUES ($1, $2, $3, $4)', [
+                id,
+                current.status,
+                status,
+                actorUserId ?? null,
+            ]);
+            await client.query('COMMIT');
+            return this.getApplication(id, studentId);
+        } catch (error) {
+            await client.query('ROLLBACK');
+            throw error;
+        } finally {
+            client.release();
+        }
+    }
+
+    async saveJob(studentId: string, jobId: string) {
+        await this.pool.query('INSERT INTO saved_jobs (student_id, job_id) VALUES ($1, $2) ON CONFLICT DO NOTHING', [studentId, jobId]);
+        return this.getSavedJobs(studentId);
+    }
+
+    async unsaveJob(studentId: string, jobId: string) {
+        await this.pool.query('DELETE FROM saved_jobs WHERE student_id = $1 AND job_id = $2', [studentId, jobId]);
+        return this.getSavedJobs(studentId);
+    }
+
+    async getSavedJobs(studentId: string) {
+        const { rows } = await this.pool.query('SELECT job_id FROM saved_jobs WHERE student_id = $1 ORDER BY created_at DESC', [studentId]);
+        return rows.map((row) => row.job_id as string);
+    }
+
+    async recommendations(studentId: string) {
+        const student = await this.getStudent(studentId);
+        if (!student) return [];
+        const jobs = await this.listAllPublishedJobs();
+        return jobs.map((job) => calculateMatch(student, job)).sort((a, b) => b.score - a.score);
+    }
+
+    async skillGap(studentId: string, jobId: string) {
+        const student = await this.getStudent(studentId);
+        const job = await this.getStoredJob(jobId);
+        if (!student || !job) return undefined;
+        const match = calculateMatch(student, job);
+        return {
+            jobId,
+            score: match.score,
+            missingSkills: match.breakdown.missingSkills,
+            strengths: match.breakdown.reasons,
+            nextSteps: match.breakdown.missingSkills.map((skill) => `Build one small ${skill} project and add evidence to your profile.`),
+        };
+    }
+
+    async listAudit(limit = 50) {
+        const { rows } = await this.pool.query(
+            'SELECT a.id, a.action, a.entity_type AS "entityType", a.entity_id AS "entityId", a.metadata, a.created_at AS "createdAt", u.display_name AS actor FROM audit_logs a LEFT JOIN users u ON u.id = a.actor_user_id ORDER BY a.created_at DESC LIMIT $1',
+            [limit],
+        );
+        return rows;
+    }
+
+    async listModeration(status = 'OPEN') {
+        const params = status === 'ALL' ? [] : [status];
+        const where = status === 'ALL' ? '' : 'WHERE status = $1';
+        const { rows } = await this.pool.query(
+            `SELECT id, subject_type AS \"subjectType\", subject_id AS \"subjectId\", subject_title AS \"subjectTitle\", reason, risk, status, created_at AS \"createdAt\", resolved_at AS \"resolvedAt\" FROM moderation_cases ${where} ORDER BY created_at DESC`,
+            params,
+        );
+        return rows;
+    }
+
+    async resolveModeration(id: string, status: 'APPROVED' | 'REJECTED' | 'ESCALATED', actorUserId?: string) {
+        const client = await this.pool.connect();
+        try {
+            await client.query('BEGIN');
+            const { rows } = await client.query(
+                'UPDATE moderation_cases SET status = $2, resolved_at = NOW() WHERE id = $1 RETURNING id, subject_type AS "subjectType", subject_id AS "subjectId", subject_title AS "subjectTitle", reason, risk, status, created_at AS "createdAt", resolved_at AS "resolvedAt"',
+                [id, status],
+            );
+            if (!rows[0]) {
+                await client.query('ROLLBACK');
+                return undefined;
+            }
+            await client.query(
+                "INSERT INTO audit_logs (actor_user_id, action, entity_type, entity_id, metadata) VALUES ($1, $2, 'MODERATION_CASE', $3, $4::jsonb)",
+                [actorUserId ?? null, `MODERATION_${status}`, id, JSON.stringify({ status })],
+            );
+            await client.query('COMMIT');
+            return rows[0];
+        } catch (error) {
+            await client.query('ROLLBACK');
+            throw error;
+        } finally {
+            client.release();
+        }
+    }
+
+    async listStudents(universityId: string) {
+        const { rows } = await this.pool.query(this.studentQuery('s.university_id = $1'), [universityId]);
+        return rows.map((row) => this.mapStudent(row));
+    }
+
+    async importStudents(universityId: string, students: Array<{ email: string; displayName: string; program: string; graduationYear: number }>) {
+        const client = await this.pool.connect();
+        try {
+            await client.query('BEGIN');
+            const studentRole = await client.query("SELECT id FROM roles WHERE name = 'STUDENT'");
+            let imported = 0;
+            const existingStudents = await this.pool.query('SELECT email FROM users WHERE LOWER(email) = ANY($1::text[])', [
+                students.map((s) => s.email.toLowerCase()),
+            ]);
+            const existingEmails = new Set(existingStudents.rows.map((row) => row.email.toLowerCase()));
+            students = students.filter((s) => !existingEmails.has(s.email.toLowerCase()));
+            if (students.length === 0) {
+                await client.query('ROLLBACK');
+                return { universityId, imported: 0, status: 'NO_NEW_STUDENTS' as const };
+            }
+            const salt = Math.random().toString(36).substring(2, 8); 
+            for (const student of students) {
+                const password = `${student.email.split('@')[0]}`;
+                const hashedPassword = hashPassword(password, salt);
+                const user = await client.query(
+                    'INSERT INTO users (email, display_name, password_hash, role_id) VALUES (LOWER($1), $2, $3, $4) ON CONFLICT (email) DO UPDATE SET display_name = EXCLUDED.display_name RETURNING id',
+                    [student.email, student.displayName, hashedPassword, studentRole.rows[0].id],
+                );
+                await client.query(
+                    'INSERT INTO students (user_id, university_id, program, graduation_year) VALUES ($1, $2, $3, $4) ON CONFLICT (user_id) DO UPDATE SET university_id = EXCLUDED.university_id, program = EXCLUDED.program, graduation_year = EXCLUDED.graduation_year, updated_at = NOW()',
+                    [user.rows[0].id, universityId, student.program, student.graduationYear],
+                );
+                imported += 1;
+            }
+            await client.query('COMMIT');
+            return { universityId, imported, status: 'IMPORTED' as const };
+        } catch (error) {
+            await client.query('ROLLBACK');
+            throw error;
+        } finally {
+            client.release();
+        }
+    }
+
+    async verifyStudent(studentId: string, verified: boolean, universityId?: string) {
+        const params: unknown[] = [studentId, verified ? new Date() : null];
+        const condition = universityId ? 'id = $1 AND university_id = $3' : 'id = $1';
+        if (universityId) params.push(universityId);
+        const { rows } = await this.pool.query(
+            `UPDATE students SET verified_at = $2, updated_at = NOW() WHERE ${condition} RETURNING id AS \"studentId\", university_id AS \"universityId\", verified_at AS \"verifiedAt\"`,
+            params,
+        );
+        return rows[0] ? { ...rows[0], verified: Boolean(rows[0].verifiedAt) } : undefined;
+    }
+
+    async listEvents(universityId?: string) {
+        const { rows } = await this.pool.query(
+            'SELECT id, university_id AS "universityId", title, event_type AS "eventType", starts_at AS "startsAt", ends_at AS "endsAt", location, description, created_by AS "createdBy" FROM career_events WHERE ($1::uuid IS NULL OR university_id = $1) ORDER BY starts_at',
+            [universityId ?? null],
+        );
+        return rows.map((row) => ({ ...row, startsAt: iso(row.startsAt), endsAt: row.endsAt ? iso(row.endsAt) : undefined }));
+    }
+
+    async getEvent(id: string) {
+        const { rows } = await this.pool.query(
+            'SELECT id, university_id AS "universityId", title, event_type AS "eventType", starts_at AS "startsAt", ends_at AS "endsAt", location, description, created_by AS "createdBy" FROM career_events WHERE id = $1',
+            [id],
+        );
+        return rows[0] ? { ...rows[0], startsAt: iso(rows[0].startsAt), endsAt: rows[0].endsAt ? iso(rows[0].endsAt) : undefined } : undefined;
+    }
+
+    async createEvent(input: Omit<StoredEvent, 'id'>) {
+        const { rows } = await this.pool.query(
+            'INSERT INTO career_events (university_id, title, event_type, starts_at, ends_at, location, description, created_by) VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING id, university_id AS "universityId", title, event_type AS "eventType", starts_at AS "startsAt", ends_at AS "endsAt", location, description, created_by AS "createdBy"',
+            [
+                input.universityId ?? null,
+                input.title,
+                input.eventType,
+                input.startsAt,
+                input.endsAt ?? null,
+                input.location ?? null,
+                input.description ?? null,
+                input.createdBy ?? null,
+            ],
+        );
+        return { ...rows[0], startsAt: iso(rows[0].startsAt), endsAt: rows[0].endsAt ? iso(rows[0].endsAt) : undefined };
+    }
+
+    async updateEvent(id: string, patch: Partial<Omit<StoredEvent, 'id'>>) {
+        const { rows } = await this.pool.query(
+            'UPDATE career_events SET title = COALESCE($2, title), event_type = COALESCE($3, event_type), starts_at = COALESCE($4, starts_at), ends_at = COALESCE($5, ends_at), location = COALESCE($6, location), description = COALESCE($7, description) WHERE id = $1 RETURNING id, university_id AS "universityId", title, event_type AS "eventType", starts_at AS "startsAt", ends_at AS "endsAt", location, description, created_by AS "createdBy"',
+            [
+                id,
+                patch.title ?? null,
+                patch.eventType ?? null,
+                patch.startsAt ?? null,
+                patch.endsAt ?? null,
+                patch.location ?? null,
+                patch.description ?? null,
+            ],
+        );
+        return rows[0] ? { ...rows[0], startsAt: iso(rows[0].startsAt), endsAt: rows[0].endsAt ? iso(rows[0].endsAt) : undefined } : undefined;
+    }
+
+    async deleteEvent(id: string) {
+        const result = await this.pool.query('DELETE FROM career_events WHERE id = $1', [id]);
+        return result.rowCount > 0;
+    }
+
+    async registerForEvent(eventId: string, userId: string) {
+        const { rows } = await this.pool.query(
+            'INSERT INTO event_registrations (event_id, user_id) SELECT $1, $2 WHERE EXISTS (SELECT 1 FROM career_events WHERE id = $1) ON CONFLICT (event_id, user_id) DO UPDATE SET status = \'REGISTERED\' RETURNING event_id AS "eventId", user_id AS "userId", status, created_at AS "registeredAt"',
+            [eventId, userId],
+        );
+        return rows[0];
+    }
+
+    async listCompanyJobs(companyId: string) {
+        const { rows } = await this.pool.query(this.jobQuery('j.company_id = $1') + ' ORDER BY j.created_at DESC', [companyId]);
+        return rows.map((row) => toSummary(this.mapJob(row)));
+    }
+
+    async listCompanyApplications(companyId: string) {
+        const { rows } = await this.pool.query(this.applicationQuery('j.company_id = $1'), [companyId]);
+        return rows.map(this.mapApplication);
+    }
+
+    async universityAnalytics(universityId: string): Promise<UniversityAnalytics> {
+        const [{ rows: studentRows }, { rows: applicationRows }, { rows: partnerRows }, { rows: funnelRows }, { rows: skillRows }] =
+            await Promise.all([
+                this.pool.query('SELECT COUNT(*)::int AS count FROM students WHERE university_id = $1 AND verified_at IS NOT NULL', [universityId]),
+                this.pool.query(
+                    "SELECT COUNT(*)::int AS count FROM applications a JOIN students s ON s.id = a.student_id WHERE s.university_id = $1 AND a.status NOT IN ('REJECTED', 'WITHDRAWN')",
+                    [universityId],
+                ),
+                this.pool.query("SELECT COUNT(*)::int AS count FROM university_company_partnerships WHERE university_id = $1 AND status = 'ACTIVE'", [
+                    universityId,
+                ]),
+                this.pool.query(
+                    "SELECT COUNT(*) FILTER (WHERE verified_at IS NOT NULL)::int AS verified, COUNT(*)::int AS active, (SELECT COUNT(*)::int FROM applications a JOIN students sx ON sx.id = a.student_id WHERE sx.university_id = $1 AND a.status IN ('INTERVIEW', 'OFFER', 'HIRED')) AS interviews, (SELECT COUNT(*)::int FROM applications a JOIN students sy ON sy.id = a.student_id WHERE sy.university_id = $1 AND a.status = 'HIRED') AS placed FROM students WHERE university_id = $1",
+                    [universityId],
+                ),
+                this.pool.query(
+                    "SELECT sk.name AS skill, COUNT(*)::int AS count FROM job_skills js JOIN skills sk ON sk.id = js.skill_id JOIN jobs j ON j.id = js.job_id JOIN university_company_partnerships p ON p.company_id = j.company_id AND p.university_id = $1 WHERE j.status = 'PUBLISHED' GROUP BY sk.name ORDER BY count DESC LIMIT 5",
+                    [universityId],
+                ),
+            ]);
+        const funnel = funnelRows[0] ?? { verified: 0, active: 0, interviews: 0, placed: 0 };
+        const totalSkill = skillRows.reduce((sum, row) => sum + Number(row.count), 0) || 1;
+        return {
+            verifiedStudents: Number(studentRows[0]?.count ?? 0),
+            activeApplications: Number(applicationRows[0]?.count ?? 0),
+            placementRate: Number(funnel.active) ? Math.round((Number(funnel.placed) / Number(funnel.active)) * 1000) / 10 : 0,
+            employerPartners: Number(partnerRows[0]?.count ?? 0),
+            funnel: [
+                { label: 'Verified', value: Number(funnel.verified) },
+                { label: 'Active', value: Number(funnel.active) },
+                { label: 'Interviews', value: Number(funnel.interviews) },
+                { label: 'Placed', value: Number(funnel.placed) },
+            ],
+            skillDemand: skillRows.map((row) => ({ skill: row.skill, percentage: Math.round((Number(row.count) / totalSkill) * 100) })),
+        };
+    }
+
+    async companiesList() {
+        const { rows } = await this.pool.query(
+            "SELECT c.id, c.name, COALESCE(c.industry, 'Other') AS industry, c.verified, (SELECT COUNT(*)::int FROM jobs j WHERE j.company_id = c.id AND j.status = 'PUBLISHED') AS \"activeJobs\" FROM companies c ORDER BY c.name",
+        );
+        return rows;
+    }
+
+    async getCompany(id: string) {
+        const { rows } = await this.pool.query(
+            "SELECT c.id, c.name, COALESCE(c.industry, 'Other') AS industry, c.verified, (SELECT COUNT(*)::int FROM jobs j WHERE j.company_id = c.id AND j.status = 'PUBLISHED') AS \"activeJobs\" FROM companies c WHERE c.id = $1",
+            [id],
+        );
+        return rows[0];
+    }
+
+    async createCompany(input: { name: string; industry?: string; domain?: string }, ownerUserId?: string) {
+        const slug = input.name
+            .toLowerCase()
+            .trim()
+            .replace(/[^a-z0-9]+/g, '-')
+            .replace(/^-|-$/g, '');
+        const client = await this.pool.connect();
+        try {
+            await client.query('BEGIN');
+            const { rows } = await client.query(
+                'INSERT INTO companies (name, slug, industry, domain) VALUES ($1, $2, $3, $4) RETURNING id, name, COALESCE(industry, \'Other\') AS industry, verified, 0::int AS "activeJobs"',
+                [input.name, `${slug}-${Date.now()}`, input.industry ?? null, input.domain ?? null],
+            );
+            if (ownerUserId)
+                await client.query("INSERT INTO company_users (company_id, user_id, title) VALUES ($1, $2, 'Recruiting') ON CONFLICT DO NOTHING", [
+                    rows[0].id,
+                    ownerUserId,
+                ]);
+            await client.query('COMMIT');
+            return rows[0];
+        } catch (error) {
+            await client.query('ROLLBACK');
+            throw error;
+        } finally {
+            client.release();
+        }
+    }
+
+    async updateCompany(id: string, patch: Partial<Pick<StoredCompany, 'name' | 'industry' | 'verified' | 'activeJobs'>>) {
+        const { rows } = await this.pool.query(
+            'UPDATE companies SET name = COALESCE($2, name), industry = COALESCE($3, industry), verified = COALESCE($4, verified) WHERE id = $1 RETURNING id',
+            [id, patch.name ?? null, patch.industry ?? null, patch.verified ?? null],
+        );
+        return rows[0] ? this.getCompany(id) : undefined;
+    }
+
+    async deleteCompany(id: string) {
+        const result = await this.pool.query('DELETE FROM companies WHERE id = $1', [id]);
+        return result.rowCount > 0;
+    }
+
+    async verifyCompany(id: string, verified: boolean) {
+        const { rows } = await this.pool.query('UPDATE companies SET verified = $2 WHERE id = $1 RETURNING id', [id, verified]);
+        return rows[0] ? this.getCompany(id) : undefined;
+    }
+
+    async toDashboard(studentId: string) {
+        const student = await this.getStudent(studentId);
+        if (!student) return undefined;
+        const [recommendations, applications, savedJobs, notifications] = await Promise.all([
+            this.recommendations(studentId),
+            this.listApplications(studentId),
+            this.getSavedJobs(studentId),
+            this.pool.query(
+                'SELECT COUNT(*)::int AS count FROM notifications n JOIN users u ON u.id = n.user_id JOIN students s ON s.user_id = u.id WHERE s.id = $1 AND n.read_at IS NULL',
+                [studentId],
+            ),
+        ]);
+        return { student, recommendations, applications, savedJobs: savedJobs.length, notifications: Number(notifications.rows[0]?.count ?? 0) };
+    }
+
+    private async listAllPublishedJobs() {
+        const { rows } = await this.pool.query(this.jobQuery("j.status = 'PUBLISHED'"));
+        return rows.map((row) => this.mapJob(row));
+    }
+
+    private async replaceJobSkills(client: { query: Pool['query'] }, jobId: string, required: string[], preferred: string[]) {
+        await client.query('DELETE FROM job_skills WHERE job_id = $1', [jobId]);
+        for (const [name, requirementType] of [...required.map((skill) => [skill, 'REQUIRED']), ...preferred.map((skill) => [skill, 'PREFERRED'])]) {
+            await client.query('INSERT INTO skills (name) VALUES ($1) ON CONFLICT (name) DO NOTHING', [name]);
+            await client.query(
+                'INSERT INTO job_skills (job_id, skill_id, requirement_type) SELECT $1, id, $3 FROM skills WHERE LOWER(name) = LOWER($2) ON CONFLICT DO NOTHING',
+                [jobId, name, requirementType],
+            );
+        }
+    }
+
+    private studentQuery(condition: string) {
+        return `SELECT s.id, s.user_id AS \"userId\", account.display_name AS \"displayName\", account.email, s.university_id AS \"universityId\", u.name AS \"universityName\", s.program, COALESCE(s.faculty, s.program) AS major, s.graduation_year AS \"graduationYear\", s.experience_months AS \"experienceMonths\", s.preferred_locations AS \"preferredLocations\", s.work_models AS \"workModels\", s.employment_types AS \"employmentTypes\", s.profile_completion AS \"profileCompletion\", COALESCE(json_agg(json_build_object('skillId', sk.id, 'name', sk.name, 'level', ss.proficiency, 'evidence', ss.evidence)) FILTER (WHERE sk.id IS NOT NULL), '[]') AS skills FROM students s JOIN users account ON account.id = s.user_id JOIN universities u ON u.id = s.university_id LEFT JOIN student_skills ss ON ss.student_id = s.id LEFT JOIN skills sk ON sk.id = ss.skill_id WHERE ${condition} GROUP BY s.id, u.name, account.display_name, account.email`;
+    }
+
+    private jobQuery(condition: string) {
+        return `SELECT j.id, j.company_id AS \"companyId\", c.name AS \"companyName\", j.title, j.description, j.job_type AS type, j.work_model AS \"workModel\", COALESCE((SELECT location FROM job_locations WHERE job_id = j.id LIMIT 1), 'Ho Chi Minh City') AS location, j.salary_min AS \"salaryMin\", j.salary_max AS \"salaryMax\", j.currency, COALESCE(j.graduation_years, '[]') AS \"graduationYears\", c.verified AS \"verifiedEmployer\", j.status, COALESCE((SELECT json_agg(sk.name) FROM job_skills js JOIN skills sk ON sk.id = js.skill_id WHERE js.job_id = j.id AND js.requirement_type = 'REQUIRED'), '[]') AS \"requiredSkills\", COALESCE((SELECT json_agg(sk.name) FROM job_skills js JOIN skills sk ON sk.id = js.skill_id WHERE js.job_id = j.id AND js.requirement_type = 'PREFERRED'), '[]') AS \"preferredSkills\", COALESCE(j.required_education, '[]') AS \"requiredEducation\", COALESCE(j.required_education->>0, '') AS major, j.deadline::text AS deadline, '[]'::jsonb AS \"projectEvidence\" FROM jobs j JOIN companies c ON c.id = j.company_id WHERE ${condition}`;
+    }
+
+    private applicationQuery(condition: string) {
+        return `SELECT a.id, account.display_name AS \"studentName\", university.name AS \"universityName\", a.student_id AS \"studentId\", a.job_id AS \"jobId\", j.title AS \"jobTitle\", c.name AS \"companyName\", a.status, a.created_at AS \"appliedAt\", a.updated_at AS \"updatedAt\" FROM applications a JOIN students student ON student.id = a.student_id JOIN users account ON account.id = student.user_id JOIN universities university ON university.id = student.university_id JOIN jobs j ON j.id = a.job_id JOIN companies c ON c.id = j.company_id WHERE ${condition} ORDER BY a.updated_at DESC`;
+    }
+
+    private mapStudent(row: any): StoredStudent {
+        return {
+            ...row,
+            skills: asArray<any>(row.skills).map((skill) => ({ ...skill, evidence: asArray<string>(skill.evidence) })),
+            preferredLocations: asArray<string>(row.preferredLocations),
+            workModels: asArray<WorkModel>(row.workModels),
+            employmentTypes: asArray<any>(row.employmentTypes),
+        };
+    }
+
+    private mapJob(row: any): StoredJob {
+        return {
+            ...row,
+            salaryMin: row.salaryMin === null ? undefined : Number(row.salaryMin),
+            salaryMax: row.salaryMax === null ? undefined : Number(row.salaryMax),
+            requiredSkills: asArray<string>(row.requiredSkills),
+            preferredSkills: asArray<string>(row.preferredSkills),
+            graduationYears: asArray<number>(row.graduationYears).map(Number),
+            requiredEducation: asArray<string>(row.requiredEducation),
+            projectEvidence: asArray<string>(row.projectEvidence),
+            deadline: row.deadline ? String(row.deadline) : '',
+        };
+    }
+
+    private mapApplication(row: any): StoredApplication {
+        return { ...row, appliedAt: iso(row.appliedAt), updatedAt: iso(row.updatedAt) };
+    }
+}
+
+function toSummary(job: StoredJob): JobSummary {
+    const { description: _description, major: _major, projectEvidence: _projectEvidence, requiredEducation: _requiredEducation, ...summary } = job;
+    return summary;
 }
