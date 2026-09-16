@@ -30,6 +30,20 @@ CREATE TABLE IF NOT EXISTS auth_sessions (
 CREATE INDEX IF NOT EXISTS auth_sessions_refresh_idx ON auth_sessions(refresh_token_hash, revoked_at);
 CREATE INDEX IF NOT EXISTS auth_sessions_access_idx ON auth_sessions(access_token_hash, revoked_at);
 
+CREATE TABLE IF NOT EXISTS auth_session_logs (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  session_id UUID REFERENCES auth_sessions(id) ON DELETE SET NULL,
+  user_id UUID REFERENCES users(id) ON DELETE SET NULL,
+  event TEXT NOT NULL CHECK (event IN ('CREATED', 'REFRESHED', 'REVOKED', 'EXPIRED')),
+  ip_address INET,
+  user_agent TEXT,
+  metadata JSONB NOT NULL DEFAULT '{}',
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS auth_session_logs_created_idx ON auth_session_logs(created_at DESC);
+CREATE INDEX IF NOT EXISTS auth_session_logs_user_idx ON auth_session_logs(user_id, created_at DESC);
+
 CREATE TABLE IF NOT EXISTS universities (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   name TEXT NOT NULL,
@@ -45,6 +59,17 @@ CREATE TABLE IF NOT EXISTS university_users (
   user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
   title TEXT,
   PRIMARY KEY (university_id, user_id)
+);
+
+CREATE TABLE IF NOT EXISTS university_verifications (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  university_id UUID NOT NULL REFERENCES universities(id) ON DELETE CASCADE,
+  status TEXT NOT NULL DEFAULT 'PENDING' CHECK (status IN ('PENDING', 'APPROVED', 'REJECTED')),
+  registration_document_url TEXT,
+  reviewed_by UUID REFERENCES users(id),
+  reviewed_at TIMESTAMPTZ,
+  notes TEXT,
+  UNIQUE (university_id)
 );
 
 CREATE TABLE IF NOT EXISTS students (
@@ -393,3 +418,20 @@ CREATE INDEX IF NOT EXISTS applications_job_status_idx ON applications(job_id, s
 CREATE INDEX IF NOT EXISTS notifications_user_read_idx ON notifications(user_id, read_at);
 CREATE INDEX IF NOT EXISTS audit_logs_entity_idx ON audit_logs(entity_type, entity_id);
 CREATE INDEX IF NOT EXISTS moderation_cases_status_risk_idx ON moderation_cases(status, risk);
+
+CREATE TABLE IF NOT EXISTS student_verification_requests (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  university_id UUID NOT NULL REFERENCES universities(id) ON DELETE CASCADE,
+  email TEXT NOT NULL,
+  display_name TEXT NOT NULL,
+  program TEXT NOT NULL,
+  graduation_year INT NOT NULL CHECK (graduation_year BETWEEN 2000 AND 2100),
+  status TEXT NOT NULL DEFAULT 'PENDING' CHECK (status IN ('PENDING', 'APPROVED', 'REJECTED')),
+  reviewed_by UUID REFERENCES users(id),
+  reviewed_at TIMESTAMPTZ,
+  notes TEXT,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  UNIQUE (university_id, email)
+);
+
+CREATE INDEX IF NOT EXISTS student_verification_requests_status_idx ON student_verification_requests(status, created_at DESC);

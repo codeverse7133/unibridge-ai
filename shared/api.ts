@@ -43,6 +43,8 @@ export interface StudentProfile {
   universityId: string;
   universityName: string;
   program: string;
+  faculty?: string;
+  gpa?: number;
   graduationYear: number;
   skills: StudentSkill[];
   experienceMonths: number;
@@ -50,12 +52,14 @@ export interface StudentProfile {
   workModels: WorkModel[];
   employmentTypes: JobType[];
   profileCompletion: number;
+  hasCv?: boolean;
+  latestCv?: { id: string; fileName: string; mimeType: string; createdAt: string };
 }
 
 export interface JobSummary {
   id: string;
-  companyId?: string;
-  companyName?: string;
+  companyId: string;
+  companyName: string;
   title: string;
   type: JobType;
   location: string;
@@ -67,7 +71,7 @@ export interface JobSummary {
   preferredSkills: string[];
   graduationYears: number[];
   deadline: string;
-  verifiedEmployer?: boolean;
+  verifiedEmployer: boolean;
   status: "DRAFT" | "PUBLISHED" | "CLOSED";
 }
 
